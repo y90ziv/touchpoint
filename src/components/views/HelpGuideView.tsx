@@ -317,13 +317,16 @@ export function HelpGuideView({ initialOpenSection }: HelpGuideViewProps) {
               </div>
               <div className="bg-background border border-border rounded-lg p-3.5 space-y-1">
                 <div className="font-semibold text-foreground">
-                  Smart Spreading (Anti-Fatigue Daily Cap)
+                  Daily Suggestion Budget &amp; Warmth Ranking
                 </div>
                 <p>
-                  To prevent reminder fatigue when many contacts fall on the same date,
-                  Touchpoint caps <em>Due Today</em> reminders at your daily limit (default:
-                  3/day) and spreads excess contacts to tomorrow, while{' '}
-                  <strong>always</strong> showing genuinely overdue contacts.
+                  To prevent reminder fatigue and overdue backlogs, Touchpoint ranks ready
+                  contacts by warmth drift (days since last chat relative to their cadence
+                  interval) and surfaces at most your Daily Suggestion Budget (default: 2/day).
+                  Telegram sends one compact digest message with inline buttons to inspect a
+                  contact card or pull one more suggestion on demand. During Vacation Pause,
+                  all digests, Weekly Birthday Briefings, and webhooks are silenced by default
+                  unless you explicitly opt in to keep birthday alerts.
                 </p>
               </div>
             </div>

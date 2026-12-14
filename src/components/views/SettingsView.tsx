@@ -101,8 +101,9 @@ export function SettingsView({
         defaultCountryCode: settingsState.defaultCountryCode,
         firstDayOfWeek: Number(settingsState.firstDayOfWeek ?? 0),
         birthdayDaysAdvance: Number(settingsState.birthdayDaysAdvance || 7),
-        maxDailyDue: Number(settingsState.maxDailyDue || 3),
-        strictDailyCap: Boolean(settingsState.strictDailyCap),
+        maxDailyDue: Number(settingsState.maxDailyDue || 2),
+        strictDailyCap: settingsState.strictDailyCap !== false,
+        allowBirthdaysDuringPause: Boolean(settingsState.allowBirthdaysDuringPause),
         cadenceFuzzinessEnabled: Boolean(settingsState.cadenceFuzzinessEnabled),
         cadenceFuzzinessPercent: Number(settingsState.cadenceFuzzinessPercent || 15),
         logLevel: settingsState.logLevel || 'info',
@@ -491,10 +492,10 @@ export function SettingsView({
 
               <div>
                 <label className="block text-xs font-semibold text-foreground mb-1.5">
-                  Daily Due Cap (Smart Spreading)
+                  Daily Suggestion Budget
                 </label>
                 <select
-                  value={Number(settingsState.maxDailyDue || 3)}
+                  value={Number(settingsState.maxDailyDue || 2)}
                   onChange={(e) =>
                     setSettingsState({
                       ...settingsState,
@@ -503,8 +504,9 @@ export function SettingsView({
                   }
                   className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border text-foreground font-medium text-xs focus:outline-none focus:ring-1 focus:ring-primary"
                 >
-                  <option value={2}>Max 2 per day</option>
-                  <option value={3}>Max 3 per day (Default)</option>
+                  <option value={1}>Max 1 per day (Ultra Calm)</option>
+                  <option value={2}>Max 2 per day (Recommended)</option>
+                  <option value={3}>Max 3 per day</option>
                   <option value={5}>Max 5 per day</option>
                   <option value={10}>Max 10 per day</option>
                 </select>
@@ -513,16 +515,16 @@ export function SettingsView({
               <div className="p-3.5 rounded-xl bg-well border border-border flex flex-wrap items-center justify-between gap-3">
                 <div className="space-y-0.5 max-w-lg">
                   <div className="font-semibold text-xs text-foreground">
-                    Strict Daily Cap (Include Overdue)
+                    Strict Daily Cap (No Backlog Carryover)
                   </div>
                   <p className="text-[11px] text-muted">
-                    When enabled, total surfaced contacts (overdue + due today) never exceed your Daily Due Cap so backlogs never flood you.
+                    Enabled by default. Surfaces at most your Daily Suggestion Budget ranked by warmth drift so busy weeks or vacations never create an overwhelming backlog.
                   </p>
                 </div>
                 <label className="flex items-center gap-2 cursor-pointer select-none">
                   <input
                     type="checkbox"
-                    checked={Boolean(settingsState.strictDailyCap)}
+                    checked={settingsState.strictDailyCap !== false}
                     onChange={(e) =>
                       setSettingsState({
                         ...settingsState,
@@ -532,7 +534,34 @@ export function SettingsView({
                     className="w-4 h-4 accent-primary rounded"
                   />
                   <span className="text-xs font-medium text-foreground">
-                    {settingsState.strictDailyCap ? 'Strict' : 'Standard'}
+                    {settingsState.strictDailyCap !== false ? 'Strict' : 'Standard'}
+                  </span>
+                </label>
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-well border border-border flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-0.5 max-w-lg">
+                  <div className="font-semibold text-xs text-foreground">
+                    Birthday Alerts During Vacation Pause
+                  </div>
+                  <p className="text-[11px] text-muted">
+                    Off by default for total silence during Vacation Pause. Enable if you still want Weekly Birthday &amp; Milestone Briefings while paused.
+                  </p>
+                </div>
+                <label className="flex items-center gap-2 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(settingsState.allowBirthdaysDuringPause)}
+                    onChange={(e) =>
+                      setSettingsState({
+                        ...settingsState,
+                        allowBirthdaysDuringPause: e.target.checked,
+                      })
+                    }
+                    className="w-4 h-4 accent-primary rounded"
+                  />
+                  <span className="text-xs font-medium text-foreground">
+                    {settingsState.allowBirthdaysDuringPause ? 'Keep Birthdays' : 'Total Silence'}
                   </span>
                 </label>
               </div>

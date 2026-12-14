@@ -12,16 +12,18 @@ export function VacationPauseModal() {
 
   if (!ui.showPauseModal) return null;
 
-  const isGlobalPaused = Boolean(
-    ui.settingsState.globalPausedUntil &&
-      new Date(ui.settingsState.globalPausedUntil) > new Date()
-  );
+  const todayLocalStr = new Date().toLocaleDateString('en-CA');
+  const pausedUntilStr = ui.settingsState.globalPausedUntil
+    ? ui.settingsState.globalPausedUntil.slice(0, 10)
+    : '';
+  const isGlobalPaused = Boolean(pausedUntilStr && pausedUntilStr > todayLocalStr);
 
   const remainingPauseDays = isGlobalPaused
     ? Math.max(
         1,
-        Math.ceil(
-          (new Date(ui.settingsState.globalPausedUntil!).getTime() - Date.now()) /
+        Math.round(
+          (new Date(`${pausedUntilStr}T00:00:00Z`).getTime() -
+            new Date(`${todayLocalStr}T00:00:00Z`).getTime()) /
             (1000 * 60 * 60 * 24)
         )
       )
@@ -80,7 +82,7 @@ export function VacationPauseModal() {
                 Global Vacation / Pause Mode
               </h3>
               <p className="text-muted mt-0.5">
-                Pause all cadence due alerts &amp; digests while away
+                Silence all digests, birthday briefings, and webhooks while away
               </p>
             </div>
           </div>
@@ -146,6 +148,38 @@ export function VacationPauseModal() {
             </button>
           </div>
         </div>
+
+        <div className="p-3 rounded-lg bg-well border border-border flex items-center justify-between gap-3">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-foreground">
+              Birthday alerts during pause
+            </div>
+            <p className="text-[11px] text-muted">
+              Off by default for total silence. Turn on if you still want Weekly Birthday &amp; Milestone Briefings while away.
+            </p>
+          </div>
+          <input
+            type="checkbox"
+            aria-label="Still send birthday alerts while paused"
+            checked={Boolean(ui.settingsState.allowBirthdaysDuringPause)}
+            onChange={async (e) => {
+              const nextVal = e.target.checked;
+              const ok = await ui.saveSettings({ allowBirthdaysDuringPause: nextVal });
+              if (ok) {
+                ui.notify(
+                  nextVal
+                    ? 'Birthday alerts will still be sent during pause.'
+                    : 'Total silence enabled during pause.'
+                );
+              }
+            }}
+            className="w-4 h-4 accent-primary rounded shrink-0 cursor-pointer"
+          />
+        </div>
+
+        <p className="text-[11px] text-muted">
+          When you resume, Touchpoint simply returns to your calm daily suggestion budget ({ui.settingsState.maxDailyDue || 2}/day) with no overdue backlog flood.
+        </p>
 
         <div className="flex items-center justify-between pt-3 border-t border-border">
           {isGlobalPaused ? (

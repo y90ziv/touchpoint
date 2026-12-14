@@ -90,30 +90,22 @@ export async function POST(request: Request) {
 
       if (body.action === 'send_digest_now') {
         const digest = buildDailyDigestPayloads();
-        if (digest.reminders.length === 0) {
-          await bot.api.sendMessage(chatId, digest.summaryText, {
-            parse_mode: 'HTML',
-          });
-          return NextResponse.json({ sentCount: 0, message: 'All caught up today!' });
-        }
-
-        // Send per-contact interactive reminder cards (summary header omitted when sending reminders)
-        const sentContactIds = new Set<number>();
-        for (const r of digest.reminders) {
-          if (sentContactIds.has(r.contactId)) continue;
-          sentContactIds.add(r.contactId);
-
-          await bot.api.sendMessage(chatId, r.text, {
-            parse_mode: 'HTML',
-            reply_markup: r.keyboard,
-          });
-        }
+        await bot.api.sendMessage(chatId, digest.summaryText, {
+          parse_mode: 'HTML',
+          reply_markup: digest.summaryKeyboard,
+        });
 
         logger.http('POST', '/api/telegram (send_digest_now)', 200, Date.now() - start, {
           sentCount: digest.reminders.length,
           userId,
         });
-        return NextResponse.json({ sentCount: digest.reminders.length });
+        return NextResponse.json({
+          sentCount: digest.reminders.length,
+          message:
+            digest.reminders.length === 0
+              ? 'All caught up today!'
+              : `Sent calm digest with ${digest.reminders.length} suggestion(s).`,
+        });
       }
 
       if (body.action === 'send_birthday_digest_now' || body.action === 'test_birthday_digest') {

@@ -16,6 +16,7 @@ import {
   resolveEffectiveTimezone,
   normalizeTimezone,
 } from '@/lib/geo-data';
+import { isGloballyPaused } from '@/lib/cadence';
 import { eq } from 'drizzle-orm';
 
 interface GlobalSchedulerState {
@@ -124,6 +125,16 @@ export async function runDailyDigestForUser(userId: number, now: Date = new Date
     const tz = resolveEffectiveTimezone(currentCfg.timezone, currentCfg.defaultCountryCode);
     const localRefDate = getLocalDateInTimezone(tz, now);
 
+    // Respect global Vacation / Cadence Pause (total silence unless birthdays opt-in is enabled)
+    const paused = isGloballyPaused(currentCfg.globalPausedUntil, localRefDate);
+    if (paused && !currentCfg.allowBirthdaysDuringPause) {
+      logger.info(
+        'scheduler.digest',
+        `Global vacation pause active until ${currentCfg.globalPausedUntil} - skipping daily digest`
+      );
+      return;
+    }
+
     // Channel 1: Telegram Bot (if configured)
     if (currentCfg.telegramBotToken && currentCfg.telegramChatId) {
       const localDateStr = localRefDate.toISOString().slice(0, 10);
@@ -138,44 +149,34 @@ export async function runDailyDigestForUser(userId: number, now: Date = new Date
           `Telegram digest already dispatched to chat ${currentCfg.telegramChatId} for ${localDateStr}, skipping duplicate`
         );
       } else {
-        schedulerState.lastDispatchedDigestDateByChat.set(chatDispatchKey, localDateStr);
-        // Persist to database immediately to guard across process restarts or multi-instance triggers
-        try {
-          uDb
-            .update(settings)
-            .set({ lastTelegramDigestDate: localDateStr })
-            .where(eq(settings.id, currentCfg.id))
-            .run();
-        } catch (dbErr) {
-          logger.warn('scheduler.digest.telegram', 'Failed to update lastTelegramDigestDate', { error: String(dbErr) });
-        }
-
         try {
           const digest = buildDailyDigestPayloads(localRefDate);
-          const bot = new Bot(currentCfg.telegramBotToken);
 
-          if (digest.reminders.length === 0 && digest.upcomingBirthdays.length === 0 && digest.skipEmpty) {
-            logger.info('scheduler.digest.telegram', 'Zero due contacts and birthdays, skipEmptyDigest is true');
+          if (
+            digest.silencedByPause ||
+            (digest.reminders.length === 0 &&
+              digest.upcomingBirthdays.length === 0 &&
+              (digest.skipEmpty || paused))
+          ) {
+            logger.info('scheduler.digest.telegram', 'Zero due suggestions and birthdays (or paused), skipping Telegram digest');
           } else {
-            // When there are no reminders (e.g., only birthdays or non-empty caught-up digest), send the summary text.
-            // When sending reminders, the summary header is omitted to prevent duplicate notifications.
-            if (digest.reminders.length === 0) {
-              await bot.api.sendMessage(currentCfg.telegramChatId, digest.summaryText, {
-                parse_mode: 'HTML',
-              });
+            schedulerState.lastDispatchedDigestDateByChat.set(chatDispatchKey, localDateStr);
+            try {
+              uDb
+                .update(settings)
+                .set({ lastTelegramDigestDate: localDateStr })
+                .where(eq(settings.id, currentCfg.id))
+                .run();
+            } catch (dbErr) {
+              logger.warn('scheduler.digest.telegram', 'Failed to update lastTelegramDigestDate', { error: String(dbErr) });
             }
 
-            // Dispatch interactive per-contact action cards
-            const sentContactIds = new Set<number>();
-            for (const r of digest.reminders) {
-              if (sentContactIds.has(r.contactId)) continue;
-              sentContactIds.add(r.contactId);
-
-              await bot.api.sendMessage(currentCfg.telegramChatId, r.text, {
-                parse_mode: 'HTML',
-                reply_markup: r.keyboard,
-              });
-            }
+            const bot = new Bot(currentCfg.telegramBotToken);
+            // Send ONE calm, compact interactive digest message (never 1 message per contact)
+            await bot.api.sendMessage(currentCfg.telegramChatId, digest.summaryText, {
+              parse_mode: 'HTML',
+              reply_markup: digest.summaryKeyboard,
+            });
           }
         } catch (tgErr) {
           logger.error('scheduler.digest.telegram', 'Telegram digest dispatch failed', tgErr);
@@ -183,8 +184,8 @@ export async function runDailyDigestForUser(userId: number, now: Date = new Date
       }
     }
 
-    // Channel 2: Outgoing Webhook (if enabled and URL configured)
-    if (currentCfg.webhookEnabled && currentCfg.webhookUrl) {
+    // Channel 2: Outgoing Webhook (if enabled, URL configured, and not paused)
+    if (!paused && currentCfg.webhookEnabled && currentCfg.webhookUrl) {
       try {
         await dispatchOutgoingWebhook(localRefDate, false);
       } catch (whErr) {
@@ -206,6 +207,18 @@ export async function runWeeklyBirthdayDigestForUser(userId: number, now: Date =
     const tz = resolveEffectiveTimezone(currentCfg.timezone, currentCfg.defaultCountryCode);
     const localRefDate = getLocalDateInTimezone(tz, now);
     const localDateStr = localRefDate.toISOString().slice(0, 10);
+
+    // Respect global Vacation / Cadence Pause unless user explicitly opted in to keep birthday alerts
+    if (
+      isGloballyPaused(currentCfg.globalPausedUntil, localRefDate) &&
+      !currentCfg.allowBirthdaysDuringPause
+    ) {
+      logger.info(
+        'scheduler.birthday',
+        `Global vacation pause active until ${currentCfg.globalPausedUntil} - skipping weekly birthday briefing`
+      );
+      return;
+    }
 
     // Dedup guard check
     const bdayDispatchKey = `${currentCfg.telegramChatId || 'user'}_bday_${localDateStr}`;

@@ -85,13 +85,16 @@ export function DashboardView({
   // Computations
   const evaluations = contacts.map((c) => c.cadence);
   const health = calculateRelationshipHealthScore(evaluations);
-  const { surfacedToday } = applySmartSpreading(
+  const { surfacedToday, deferredToTomorrow } = applySmartSpreading(
     evaluations,
-    Number(settingsState.maxDailyDue || 3),
-    { strictCap: Boolean(settingsState.strictDailyCap) }
+    Number(settingsState.maxDailyDue || 2),
+    { strictCap: true }
   );
+  const contactById = new Map(contacts.map((c) => [c.id, c]));
   const surfacedIds = new Set(surfacedToday.map((s) => s.contactId));
-  const attentionContacts = contacts.filter((c) => surfacedIds.has(c.id));
+  const attentionContacts = surfacedToday
+    .map((s) => contactById.get(s.contactId))
+    .filter((c): c is ContactItem => Boolean(c));
 
   const upcomingWeekContacts = contacts
     .filter(
@@ -360,13 +363,13 @@ export function DashboardView({
             </div>
           </div>
 
-          {/* KPI 2: Needs Attention Today */}
+          {/* KPI 2: Today's Suggestions */}
           <div className="bg-card border border-border rounded-2xl p-5 flex flex-col justify-between shadow-xs">
             <div className="flex items-center gap-3">
               <div className="w-10 h-10 rounded-full bg-well/60 text-muted/60 flex items-center justify-center shrink-0">
                 <Phone className="w-5 h-5" aria-hidden="true" />
               </div>
-              <span className="text-xs font-medium text-muted">Due &amp; Overdue Today</span>
+              <span className="text-xs font-medium text-muted">Today&apos;s Suggestions</span>
             </div>
             <div className="text-3xl font-bold tracking-tight text-foreground mt-3">
               {attentionContacts.length}
@@ -374,14 +377,18 @@ export function DashboardView({
             <div className="flex items-center gap-1.5 text-xs mt-2">
               <span
                 className={`font-semibold ${
-                  attentionContacts.length === 0 ? 'text-success' : 'text-warning'
+                  attentionContacts.length === 0 ? 'text-success' : 'text-primary'
                 }`}
               >
                 {attentionContacts.length === 0
                   ? 'All caught up'
-                  : `Cap: ${settingsState.maxDailyDue || 3}/day`}
+                  : `Budget: ${settingsState.maxDailyDue || 2}/day`}
               </span>
-              <span className="text-muted">via smart spreading</span>
+              <span className="text-muted">
+                {deferredToTomorrow.length > 0
+                  ? `· ${deferredToTomorrow.length} more ready`
+                  : 'ranked by warmth'}
+              </span>
             </div>
           </div>
 
@@ -518,9 +525,13 @@ export function DashboardView({
           <div className="flex items-center justify-between">
             <div>
               <h2 className="text-base font-bold text-foreground flex items-center gap-2">
-                <span>Overdue &amp; Due Today</span>
+                <span>Today&apos;s Suggestions</span>
               </h2>
-              <p className="text-xs text-muted mt-0.5">Priority touchpoints surfaced for today</p>
+              <p className="text-xs text-muted mt-0.5">
+                {deferredToTomorrow.length > 0
+                  ? `Top ${attentionContacts.length} by warmth drift · ${deferredToTomorrow.length} more ready whenever you have time`
+                  : 'Top touchpoints ranked by warmth drift for today'}
+              </p>
             </div>
             <button
               type="button"

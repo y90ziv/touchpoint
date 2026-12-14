@@ -26,10 +26,21 @@ export interface EvaluatedContactCadence {
   daysUntilDue: number;
   nextDueDate: string; // YYYY-MM-DD
   progressPercent: number; // 0 to 100
+  warmthRatio?: number; // daysSinceContact / effectiveIntervalDays
   status: CadenceStatus;
 }
 
 const MS_PER_DAY = 24 * 60 * 60 * 1000;
+
+export function isGloballyPaused(
+  globalPausedUntil?: string | null,
+  referenceDate: Date = new Date()
+): boolean {
+  if (!globalPausedUntil || !globalPausedUntil.trim()) return false;
+  const parsed = new Date(globalPausedUntil);
+  if (Number.isNaN(parsed.getTime())) return false;
+  return toStartOfDayUTC(parsed) > toStartOfDayUTC(referenceDate);
+}
 
 export function toStartOfDayUTC(dateStrOrDate: string | Date): Date {
   const d = typeof dateStrOrDate === 'string' ? new Date(dateStrOrDate) : dateStrOrDate;
@@ -132,6 +143,7 @@ export function evaluateContactCadence(
     daysUntilDue <= 0
       ? 100
       : Math.min(100, Math.max(0, Math.round((effectiveElapsed / intervalDaysWithFuzziness) * 100)));
+  const warmthRatio = Number((daysSinceContact / Math.max(1, effectiveIntervalDays)).toFixed(2));
 
   if (!contact.keepInTouch) {
     return {
@@ -141,13 +153,13 @@ export function evaluateContactCadence(
       daysUntilDue,
       nextDueDate: formatDateYYYYMMDD(rawNextDue),
       progressPercent,
+      warmthRatio,
       status: 'untracked',
     };
   }
 
   // Check global, contact-level, or all-group pause
-  const isGlobalPaused =
-    globalPausedUntil && toStartOfDayUTC(globalPausedUntil) > refDay;
+  const isGlobalPaused = isGloballyPaused(globalPausedUntil, refDay);
   const isContactPaused =
     contact.pausedUntil && toStartOfDayUTC(contact.pausedUntil) > refDay;
   const areAllGroupsPaused =
@@ -162,6 +174,7 @@ export function evaluateContactCadence(
       daysUntilDue,
       nextDueDate: formatDateYYYYMMDD(rawNextDue),
       progressPercent,
+      warmthRatio,
       status: 'paused',
     };
   }
@@ -182,49 +195,82 @@ export function evaluateContactCadence(
     daysUntilDue,
     nextDueDate: formatDateYYYYMMDD(rawNextDue),
     progressPercent,
+    warmthRatio,
     status,
   };
 }
 
 /**
- * Smart Spreading:
- * - Overdue contacts ALWAYS show.
- * - Limits how many "due_today" contacts are surfaced on the same day up to `maxDailyDue`
- *   (counting overdue contacts towards the daily load or capping additional due_today items).
+ * Daily Calm Budget & Warmth Ranking:
+ * - Ranks ready contacts (overdue + due_today) by warmth drift (warmthRatio descending,
+ *   then daysSinceContact descending) so higher-frequency relationships that have drifted
+ *   proportionally further surface first.
+ * - Enforces a strict daily budget (strictCap defaults to true) so backlogs never flood
+ *   the user after busy weeks or vacation.
  */
 export function applySmartSpreading(
   evaluated: EvaluatedContactCadence[],
   maxDailyDue: number,
-  options?: { strictCap?: boolean }
+  options?: {
+    strictCap?: boolean;
+    excludeContactIds?: Set<number> | number[];
+    offset?: number;
+  }
 ): {
   surfacedToday: EvaluatedContactCadence[];
   deferredToTomorrow: EvaluatedContactCadence[];
+  totalReadyCount: number;
 } {
-  const overdue = evaluated
-    .filter((c) => c.status === 'overdue')
-    .sort((a, b) => a.daysUntilDue - b.daysUntilDue); // most overdue first
+  const excluded =
+    options?.excludeContactIds instanceof Set
+      ? options.excludeContactIds
+      : new Set(options?.excludeContactIds ?? []);
 
-  const dueToday = evaluated
-    .filter((c) => c.status === 'due_today')
-    .sort((a, b) => b.daysSinceContact - a.daysSinceContact);
+  const compareByWarmth = (a: EvaluatedContactCadence, b: EvaluatedContactCadence) => {
+    const ratioA =
+      typeof a.warmthRatio === 'number'
+        ? a.warmthRatio
+        : a.daysSinceContact / Math.max(1, a.effectiveIntervalDays);
+    const ratioB =
+      typeof b.warmthRatio === 'number'
+        ? b.warmthRatio
+        : b.daysSinceContact / Math.max(1, b.effectiveIntervalDays);
+    if (ratioB !== ratioA) return ratioB - ratioA;
+    if (b.daysSinceContact !== a.daysSinceContact) return b.daysSinceContact - a.daysSinceContact;
+    return a.contactId - b.contactId;
+  };
 
-  const safeCap = Math.max(1, maxDailyDue || 3);
+  const ready = evaluated
+    .filter((c) => (c.status === 'overdue' || c.status === 'due_today') && !excluded.has(c.contactId))
+    .sort(compareByWarmth);
 
-  if (options?.strictCap) {
-    const combined = [...overdue, ...dueToday];
+  const safeCap = Math.max(1, maxDailyDue || 2);
+  const strictCap = options?.strictCap ?? true;
+  const startOffset = Math.max(0, options?.offset ?? 0);
+
+  if (strictCap) {
+    const surfacedToday = ready.slice(startOffset, startOffset + safeCap);
+    const deferredToTomorrow = [
+      ...ready.slice(0, startOffset),
+      ...ready.slice(startOffset + safeCap),
+    ];
     return {
-      surfacedToday: combined.slice(0, safeCap),
-      deferredToTomorrow: combined.slice(safeCap),
+      surfacedToday,
+      deferredToTomorrow,
+      totalReadyCount: ready.length,
     };
   }
 
-  const remainingSlots = Math.max(0, maxDailyDue - overdue.length);
+  const overdue = ready.filter((c) => c.status === 'overdue');
+  const dueToday = ready.filter((c) => c.status === 'due_today');
+  const remainingSlots = Math.max(0, safeCap - overdue.length);
   const acceptedDueToday = dueToday.slice(0, remainingSlots);
   const deferredToTomorrow = dueToday.slice(remainingSlots);
 
   return {
     surfacedToday: [...overdue, ...acceptedDueToday],
     deferredToTomorrow,
+    totalReadyCount: ready.length,
   };
 }
 

@@ -28,6 +28,7 @@ const ALLOWED_SETTING_KEYS = [
   'maxDailyDue',
   'strictDailyCap',
   'globalPausedUntil',
+  'allowBirthdaysDuringPause',
   'cadenceFuzzinessEnabled',
   'cadenceFuzzinessPercent',
   'googleClientId',

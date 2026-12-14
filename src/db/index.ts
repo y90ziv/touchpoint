@@ -37,9 +37,10 @@ CREATE TABLE IF NOT EXISTS settings (
   weekly_summary_time TEXT NOT NULL DEFAULT '10:00',
   first_day_of_week INTEGER NOT NULL DEFAULT 0,
   birthday_days_advance INTEGER NOT NULL DEFAULT 7,
-  max_daily_due INTEGER NOT NULL DEFAULT 3,
-  strict_daily_cap INTEGER NOT NULL DEFAULT 0,
+  max_daily_due INTEGER NOT NULL DEFAULT 2,
+  strict_daily_cap INTEGER NOT NULL DEFAULT 1,
   global_paused_until TEXT,
+  allow_birthdays_during_pause INTEGER NOT NULL DEFAULT 0,
   ical_secret_token TEXT NOT NULL,
   google_client_id TEXT,
   google_client_secret TEXT,
@@ -250,7 +251,8 @@ export function createDatabase(dbPath?: string): {
     ['birthday_digest_day', 'INTEGER NOT NULL DEFAULT 6'],
     ['birthday_digest_time', "TEXT NOT NULL DEFAULT '19:00'"],
     ['last_birthday_digest_date', 'TEXT'],
-    ['strict_daily_cap', 'INTEGER NOT NULL DEFAULT 0'],
+    ['strict_daily_cap', 'INTEGER NOT NULL DEFAULT 1'],
+    ['allow_birthdays_during_pause', 'INTEGER NOT NULL DEFAULT 0'],
   ];
   for (const [col, def] of migrations) {
     if (!existingCols.includes(col)) {

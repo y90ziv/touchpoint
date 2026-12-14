@@ -254,9 +254,9 @@ describe('Tier 3: Cross-Feature Combinations & Pairwise Interactions', () => {
       lastContactedAt: '2026-09-01T00:00:00Z',
     });
 
-    // 1. Initial reminder message indicates Overdue
+    // 1. Initial suggestion message shows elapsed days since last chat
     const beforeSnooze = buildContactReminderMessage(contact.id, '+972', refDate);
-    expect(beforeSnooze.text).toContain('Overdue');
+    expect(beforeSnooze.text).toContain('since last chat');
 
     // 2. Execute snooze via Telegram callback
     const res = processTelegramCallbackData(

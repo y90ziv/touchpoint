@@ -59,6 +59,7 @@ describe('Security & Multi-Tenancy Features', () => {
         max_daily_due INTEGER NOT NULL DEFAULT 3,
         strict_daily_cap INTEGER NOT NULL DEFAULT 0,
         global_paused_until TEXT,
+        allow_birthdays_during_pause INTEGER NOT NULL DEFAULT 0,
         ical_secret_token TEXT NOT NULL,
         google_client_id TEXT,
         google_client_secret TEXT,

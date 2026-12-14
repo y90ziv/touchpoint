@@ -422,7 +422,9 @@ export function RadarDashboard({
                         isOverdue ? 'bg-red-600/15 text-overdue' : 'bg-warning/20 text-warning'
                       }`}
                     >
-                      {isOverdue ? `-${Math.abs(c.cadence.daysUntilDue)}d overdue` : 'Due today'}
+                      {c.cadence.daysSinceContact > 0
+                        ? `${c.cadence.daysSinceContact}d ago · ${c.cadence.effectiveIntervalDays}d`
+                        : 'Ready today'}
                     </span>
                   </div>
 
