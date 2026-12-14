@@ -42,6 +42,7 @@ export interface ContactCadence {
   daysUntilDue: number;
   nextDueDate: string;
   progressPercent: number;
+  warmthRatio?: number;
   status: CadenceStatus;
 }
 
@@ -270,6 +271,7 @@ export interface SettingsState {
   logLevel: string;
   icalSecretToken: string;
   globalPausedUntil?: string | null;
+  allowBirthdaysDuringPause?: boolean;
   cadenceFuzziness?: number;
   snapshotScheduleMode?: 'manual' | 'scheduled';
   snapshotIntervalUnit?: 'days' | 'weeks' | 'months';

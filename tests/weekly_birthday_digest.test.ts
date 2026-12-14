@@ -225,4 +225,27 @@ describe('Centralized Weekly Birthday & Milestone Briefing', () => {
     const row = sqlite.prepare('SELECT last_birthday_digest_date FROM settings WHERE id = 1').get() as any;
     expect(row?.last_birthday_digest_date).toBe('2026-10-24');
   });
+
+  it('silences the weekly birthday briefing during Vacation Pause by default (allowBirthdaysDuringPause = false)', async () => {
+    sqlite.prepare(`
+      INSERT OR IGNORE INTO users (id, email, username, password_hash, created_at)
+      VALUES (1, 'user@test.com', 'user', 'hash', '2026-01-01')
+    `).run();
+
+    sqlite.prepare(`
+      INSERT OR REPLACE INTO settings (
+        id, owner_user_id, date_format, telegram_bot_token, telegram_chat_id,
+        birthday_digest_enabled, global_paused_until, allow_birthdays_during_pause,
+        last_birthday_digest_date, ical_secret_token
+      )
+      VALUES (1, 1, 'DD/MM/YYYY', 'fake_token', '123456', 1, '2026-11-05', 0, NULL, 'test-token')
+    `).run();
+
+    const saturday = new Date(2026, 9, 24, 19, 0, 0);
+    await runWeeklyBirthdayDigestForUser(1, saturday);
+
+    // Must bail before dispatching or recording last_birthday_digest_date
+    const row = sqlite.prepare('SELECT last_birthday_digest_date FROM settings WHERE id = 1').get() as any;
+    expect(row?.last_birthday_digest_date).toBeNull();
+  });
 });

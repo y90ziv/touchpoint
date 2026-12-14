@@ -53,15 +53,16 @@ Touchpoint is a self-hosted, privacy-first personal relationship manager (PRM) d
 ### Cadence rhythm and anti-fatigue engine
 - **Custom circles and intervals**: group contacts into circles (`Family`, `Close Friends`, `Mentors`) with cadence intervals (`7d`, `14d`, `30d`, `90d`, `365d`).
 - **Per-person overrides**: customize intervals per individual to override group defaults.
-- **Smart spreading**: limits daily due notifications to prevent reminder fatigue and rolls excess contacts forward automatically.
+- **Daily suggestion budget & warmth ranking**: ranks ready contacts by warmth drift (elapsed time relative to their rhythm) and strictly caps daily suggestions (default 2/day) so busy weeks or vacations never create an overwhelming backlog.
 - **Cadence fuzziness**: introduces natural variation ($\pm 15\%$) so reminders feel organic rather than robotic.
-- **Vacation pause mode**: global pause shifts all due dates forward when traveling or taking time off.
+- **Vacation pause mode**: total silence by default (silences daily digests, Weekly Birthday & Milestone Briefings, and outgoing webhooks) with an optional toggle to still receive birthday alerts while paused.
 
 ### Notification channels and bot interactivity
 - **Interactive Telegram bot**:
+  - **Single-message calm digest**: sends one compact message listing today's 1-2 suggestions with inline buttons to open a contact's full card in-place, log interactions, snooze, skip, or pull 1 more suggestion on demand.
   - **Two-step callbacks**: tap `[✅ Mark Contacted]` and pick a channel (`[📞 Call]`, `[💬 Message]`, `[🤝 In Person]`, `[✨ Other]`) to log interactions directly from Telegram.
-  - **Commands**: send `/due` to fetch pending contacts or `/status` to verify scheduler health.
-  - **Deduplication**: guarantees daily digests send once per chat without duplicate contact cards.
+  - **Commands**: send `/due` to fetch today's calm suggestions or `/status` to view your daily budget and network overview.
+  - **Deduplication**: guarantees daily digests send once per chat without duplicate notifications.
 - **Signed outgoing webhooks**: deliver structured JSON digests to Home Assistant, n8n, Slack, Discord, or ntfy with optional `X-Touchpoint-Signature` HMAC-SHA256 verification.
 
 ### Calendar schedule and Google Calendar push

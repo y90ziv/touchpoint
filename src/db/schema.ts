@@ -31,9 +31,12 @@ export const settings = sqliteTable('settings', {
   weeklySummaryTime: text('weekly_summary_time').notNull().default('10:00'),
   firstDayOfWeek: integer('first_day_of_week').notNull().default(0), // 0 = Sunday, 1 = Monday, 6 = Saturday
   birthdayDaysAdvance: integer('birthday_days_advance').notNull().default(7),
-  maxDailyDue: integer('max_daily_due').notNull().default(3),
-  strictDailyCap: integer('strict_daily_cap', { mode: 'boolean' }).notNull().default(false),
+  maxDailyDue: integer('max_daily_due').notNull().default(2),
+  strictDailyCap: integer('strict_daily_cap', { mode: 'boolean' }).notNull().default(true),
   globalPausedUntil: text('global_paused_until'),
+  allowBirthdaysDuringPause: integer('allow_birthdays_during_pause', { mode: 'boolean' })
+    .notNull()
+    .default(false),
   icalSecretToken: text('ical_secret_token').notNull(),
   googleClientId: text('google_client_id'),
   googleClientSecret: text('google_client_secret'),

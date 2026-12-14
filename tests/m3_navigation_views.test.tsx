@@ -92,7 +92,7 @@ describe('Milestone M3: Navigation Surfaces Decomposition', () => {
       expect(html).toContain('Total Contacts');
       expect(html).toContain('Customize Widgets');
       expect(html).toContain('Add Contact');
-      expect(html).toContain('Overdue &amp; Due Today');
+      expect(html).toContain('Today&#x27;s Suggestions');
     });
   });
 

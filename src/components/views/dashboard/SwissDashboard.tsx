@@ -115,10 +115,12 @@ export function SwissDashboard({
                   <div className="flex items-center gap-3 shrink-0 text-xs">
                     <span
                       className={`px-2 py-0.5 font-bold tabular-nums font-mono ${
-                        isOverdue ? 'bg-overdue text-white' : 'bg-primary text-primary-fg'
+                        isOverdue ? 'bg-primary text-primary-fg' : 'bg-well text-foreground'
                       }`}
                     >
-                      {isOverdue ? `-${Math.abs(c.cadence.daysUntilDue)}d overdue` : 'Due today'}
+                      {c.cadence.daysSinceContact > 0
+                        ? `${c.cadence.daysSinceContact}d ago · ${c.cadence.effectiveIntervalDays}d`
+                        : 'Ready today'}
                     </span>
                     {c.phone && (
                       <a

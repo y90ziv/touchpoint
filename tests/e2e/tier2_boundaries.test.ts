@@ -556,7 +556,7 @@ describe('Tier 2: Boundary & Corner Cases (Opaque-Box E2E)', () => {
     it('7.6 builds clean reminder message for contact with minimal data (no groups, no pets, no topics)', () => {
       const c = createContact({ fullName: 'Minimal Contact', keepInTouch: true });
       const msg = buildContactReminderMessage(c.id);
-      expect(msg.text).toContain('Touchpoint Reminder: Minimal Contact');
+      expect(msg.text).toContain('Touchpoint Suggestion: Minimal Contact');
       expect(msg.text).not.toContain('Group:');
       expect(msg.text).not.toContain('Work & Life:');
       expect(msg.keyboard).toBeDefined();

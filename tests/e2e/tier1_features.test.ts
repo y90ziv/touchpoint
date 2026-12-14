@@ -786,7 +786,7 @@ describe('Tier 1: Feature Coverage (Opaque-Box E2E)', () => {
       addTopic(c.id, 'Ask about arc reactor design');
 
       const msg = buildContactReminderMessage(c.id, '+972');
-      expect(msg.text).toContain('Touchpoint Reminder: Elena Rostova');
+      expect(msg.text).toContain('Touchpoint Suggestion: Elena Rostova');
       expect(msg.text).not.toContain('Stark Industries');
       expect(msg.text).not.toContain('Rocket (Raccoon)');
       expect(msg.text).not.toContain('Group:');

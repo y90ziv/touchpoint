@@ -51,14 +51,14 @@ export function buildWebhookDigestPayload(
 ): WebhookDigestPayload {
   const db = getDb();
   const cfg = db.select().from(settings).get();
-  const maxDailyDue = cfg?.maxDailyDue ?? 3;
+  const maxDailyDue = cfg?.maxDailyDue ?? 2;
   const defaultCountryCode = cfg?.defaultCountryCode ?? '+972';
 
   const allContacts = listContactsWithDetails(referenceDate);
   const spread = applySmartSpreading(
     allContacts.map((c) => c.cadence),
     maxDailyDue,
-    { strictCap: Boolean(cfg?.strictDailyCap) }
+    { strictCap: true }
   );
 
   const attentionIds = new Set(spread.surfacedToday.map((x) => x.contactId));

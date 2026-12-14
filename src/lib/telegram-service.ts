@@ -9,7 +9,7 @@ import {
   getRelationshipsForContact,
   ContactMethod,
 } from '@/lib/touchpoints-service';
-import { applySmartSpreading, calculateRelationshipHealthScore } from '@/lib/cadence';
+import { applySmartSpreading, calculateRelationshipHealthScore, isGloballyPaused } from '@/lib/cadence';
 import { formatDateByPattern } from '@/lib/formatters';
 import { logger } from '@/lib/logger';
 
@@ -35,13 +35,16 @@ export function formatWhatsAppLink(phone: string | null | undefined, defaultCoun
 export function buildContactReminderMessage(
   contactId: number,
   defaultCountryCode = '+972',
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  options?: { includeBackToDigest?: boolean }
 ): {
   contactId: number;
   contactName: string;
   daysUntilDue?: number;
+  daysSinceContact?: number;
   status?: string;
   intervalDays?: number;
+  topTopic?: string;
   text: string;
   keyboard: InlineKeyboard;
 } {
@@ -52,13 +55,13 @@ export function buildContactReminderMessage(
 
   const rels = getRelationshipsForContact(contactId);
   const statusLabel =
-    contact.cadence.status === 'overdue'
-      ? `Overdue (${contact.cadence.daysSinceContact}d since last contact)`
-      : `Due Today (${contact.cadence.daysSinceContact}d since last contact)`;
+    contact.cadence.daysSinceContact > 0
+      ? `${contact.cadence.daysSinceContact}d since last chat`
+      : 'Ready to connect today';
 
   const lines: string[] = [
-    `🔔 <b>Touchpoint Reminder: ${escapeHtml(contact.fullName)}</b>`,
-    `(Every ${contact.cadence.effectiveIntervalDays}d) — <b>${statusLabel}</b>`,
+    `🔔 <b>Touchpoint Suggestion: ${escapeHtml(contact.fullName)}</b>`,
+    `(Every ${contact.cadence.effectiveIntervalDays}d) - <b>${statusLabel}</b>`,
   ];
 
   // Relationship Context (Feature #1)
@@ -106,12 +109,18 @@ export function buildContactReminderMessage(
     .text(`💤 Snooze ${defaultSnoozeDays}d`, `tp:snooze:${contact.id}:${defaultSnoozeDays}`)
     .text(`⏭️ Skip (${contact.cadence.effectiveIntervalDays}d)`, `tp:skip:${contact.id}`);
 
+  if (options?.includeBackToDigest) {
+    keyboard.row().text('↩️ Back to Digest', 'tp:digest');
+  }
+
   return {
     contactId: contact.id,
     contactName: contact.fullName,
     daysUntilDue: contact.cadence.daysUntilDue,
+    daysSinceContact: contact.cadence.daysSinceContact,
     status: contact.cadence.status,
     intervalDays: contact.cadence.effectiveIntervalDays,
+    topTopic: activeTopics[0]?.content,
     text: lines.join('\n'),
     keyboard,
   };
@@ -143,7 +152,16 @@ export function processTelegramCallbackData(
   referenceDate: Date = new Date()
 ): {
   authorized: boolean;
-  action: 'show_methods' | 'logged' | 'snoozed' | 'skipped' | 'back' | 'ignored';
+  action:
+    | 'show_methods'
+    | 'logged'
+    | 'snoozed'
+    | 'skipped'
+    | 'back'
+    | 'open_contact'
+    | 'show_digest'
+    | 'ignored';
+  text?: string;
   confirmationText?: string;
   keyboard?: InlineKeyboard;
 } {
@@ -162,6 +180,47 @@ export function processTelegramCallbackData(
   const step = parts[1];
   const contactId = Number(parts[2]);
 
+  if (step === 'open') {
+    if (!contactId || Number.isNaN(contactId)) {
+      return { authorized: true, action: 'ignored' };
+    }
+    const db = getDb();
+    const cfg = db.select().from(settings).get();
+    const built = buildContactReminderMessage(
+      contactId,
+      cfg?.defaultCountryCode || '+972',
+      referenceDate,
+      { includeBackToDigest: true }
+    );
+    return {
+      authorized: true,
+      action: 'open_contact',
+      text: built.text,
+      keyboard: built.keyboard,
+    };
+  }
+
+  if (step === 'digest') {
+    const digest = buildDailyDigestPayloads(referenceDate);
+    return {
+      authorized: true,
+      action: 'show_digest',
+      text: digest.summaryText,
+      keyboard: digest.summaryKeyboard,
+    };
+  }
+
+  if (step === 'pull') {
+    const offset = Math.max(0, Number(parts[2] || 0));
+    const digest = buildDailyDigestPayloads(referenceDate, { offset, limit: 1 });
+    return {
+      authorized: true,
+      action: 'show_digest',
+      text: digest.summaryText,
+      keyboard: digest.summaryKeyboard,
+    };
+  }
+
   if (step === 'pick_method') {
     return {
       authorized: true,
@@ -171,7 +230,14 @@ export function processTelegramCallbackData(
   }
 
   if (step === 'back') {
-    const built = buildContactReminderMessage(contactId, '+972', referenceDate);
+    const db = getDb();
+    const cfg = db.select().from(settings).get();
+    const built = buildContactReminderMessage(
+      contactId,
+      cfg?.defaultCountryCode || '+972',
+      referenceDate,
+      { includeBackToDigest: true }
+    );
     return {
       authorized: true,
       action: 'back',
@@ -185,7 +251,8 @@ export function processTelegramCallbackData(
     return {
       authorized: true,
       action: 'snoozed',
-      confirmationText: `💤 Snoozed ${updated.fullName} for ${days} days (next due ${updated.cadence.nextDueDate}).`,
+      confirmationText: `💤 Snoozed ${updated.fullName} for ${days} days (next suggestion ${updated.cadence.nextDueDate}).`,
+      keyboard: new InlineKeyboard().text('↩️ Back to Digest', 'tp:digest'),
     };
   }
 
@@ -199,7 +266,8 @@ export function processTelegramCallbackData(
     return {
       authorized: true,
       action: 'skipped',
-      confirmationText: `⏭️ Skipped ${updated.fullName} — next due in ${skipDays} days (${updated.cadence.nextDueDate}).`,
+      confirmationText: `⏭️ Skipped ${updated.fullName} - next suggestion in ${skipDays} days (${updated.cadence.nextDueDate}).`,
+      keyboard: new InlineKeyboard().text('↩️ Back to Digest', 'tp:digest'),
     };
   }
 
@@ -222,7 +290,8 @@ export function processTelegramCallbackData(
     return {
       authorized: true,
       action: 'logged',
-      confirmationText: `✅ Logged ${methodLabels[method]} with ${contact.fullName} — Timer reset! Next due in ${contact.cadence.effectiveIntervalDays} days (${contact.cadence.nextDueDate}).`,
+      confirmationText: `✅ Logged ${methodLabels[method]} with ${contact.fullName} - Timer reset! Next suggestion in ${contact.cadence.effectiveIntervalDays} days (${contact.cadence.nextDueDate}).`,
+      keyboard: new InlineKeyboard().text('↩️ Back to Digest', 'tp:digest'),
     };
   }
 
@@ -230,22 +299,46 @@ export function processTelegramCallbackData(
 }
 
 /**
- * Builds the Daily Digest summary text and per-contact reminder payloads.
+ * Builds the calm Daily Digest single-message payload and interactive keyboard.
  */
-export function buildDailyDigestPayloads(referenceDate: Date = new Date()) {
+export function buildDailyDigestPayloads(
+  referenceDate: Date = new Date(),
+  options?: { offset?: number; limit?: number }
+) {
   const db = getDb();
   const cfg = db.select().from(settings).get();
-  const maxDailyDue = cfg?.maxDailyDue ?? 3;
+  const maxDailyDue = options?.limit ?? (cfg?.maxDailyDue ?? 2);
   const defaultCountryCode = cfg?.defaultCountryCode || '+972';
+  const paused = isGloballyPaused(cfg?.globalPausedUntil, referenceDate);
+  const allowBirthdaysDuringPause = Boolean(cfg?.allowBirthdaysDuringPause);
+
+  if (paused && !allowBirthdaysDuringPause) {
+    return {
+      summaryText: `🌴 <b>Touchpoint Paused</b>\nNotifications are silenced until ${cfg?.globalPausedUntil}.`,
+      summaryKeyboard: undefined as InlineKeyboard | undefined,
+      reminders: [] as ReturnType<typeof buildContactReminderMessage>[],
+      upcomingBirthdays: [] as Array<{ contactName: string; date: string; daysAway: number; label: string }>,
+      deferredCount: 0,
+      totalReadyCount: 0,
+      skipEmpty: cfg?.skipEmptyDigest ?? true,
+      silencedByPause: true,
+    };
+  }
 
   const allContacts = listContactsWithDetails(referenceDate);
   const evaluations = allContacts.map((c) => c.cadence);
 
-  const { surfacedToday, deferredToTomorrow } = applySmartSpreading(evaluations, maxDailyDue, {
-    strictCap: Boolean(cfg?.strictDailyCap),
-  });
+  const offset = Math.max(0, options?.offset ?? 0);
+  const { surfacedToday, deferredToTomorrow, totalReadyCount } = applySmartSpreading(
+    evaluations,
+    maxDailyDue,
+    {
+      strictCap: true,
+      offset,
+    }
+  );
 
-  // Deduplicate surfaced contacts by ID and normalized name to prevent duplicate notifications
+  // Deduplicate surfaced contacts by ID and normalized name to prevent duplicate entries
   const contactNameById = new Map<number, string>(allContacts.map((c) => [c.id, c.fullName]));
   const seenContactIds = new Set<number>();
   const seenContactNames = new Set<string>();
@@ -264,28 +357,68 @@ export function buildDailyDigestPayloads(referenceDate: Date = new Date()) {
   }
 
   const reminders = uniqueSurfacedToday.map((evalItem) =>
-    buildContactReminderMessage(evalItem.contactId, defaultCountryCode, referenceDate)
+    buildContactReminderMessage(evalItem.contactId, defaultCountryCode, referenceDate, {
+      includeBackToDigest: true,
+    })
   );
 
   // Check upcoming birthdays within birthdayDaysAdvance
   const advanceDays = cfg?.birthdayDaysAdvance ?? 7;
   const upcomingBirthdays = findUpcomingBirthdays(allContacts, referenceDate, advanceDays);
 
-  const summaryText = buildMorningBriefingSummaryText(reminders, upcomingBirthdays, referenceDate);
+  const summaryText = buildMorningBriefingSummaryText(
+    reminders,
+    upcomingBirthdays,
+    referenceDate,
+    {
+      deferredCount: deferredToTomorrow.length,
+      isPulledExtra: offset > 0,
+    }
+  );
+
+  const summaryKeyboard = new InlineKeyboard();
+  let hasButtons = false;
+
+  for (const r of reminders) {
+    summaryKeyboard.text(`👤 ${r.contactName}`, `tp:open:${r.contactId}`).row();
+    hasButtons = true;
+  }
+
+  if (deferredToTomorrow.length > 0) {
+    const nextOffset = offset + reminders.length >= totalReadyCount ? 0 : offset + reminders.length;
+    summaryKeyboard.text('🔄 Pull 1 More', `tp:pull:${nextOffset}`);
+    hasButtons = true;
+  }
+
+  if (offset > 0) {
+    summaryKeyboard.text('↩️ Today\'s Top', 'tp:digest');
+    hasButtons = true;
+  }
 
   return {
     summaryText,
+    summaryKeyboard: hasButtons ? summaryKeyboard : undefined,
     reminders,
     upcomingBirthdays,
     deferredCount: deferredToTomorrow.length,
+    totalReadyCount,
     skipEmpty: cfg?.skipEmptyDigest ?? true,
+    silencedByPause: false,
   };
 }
 
 export function buildMorningBriefingSummaryText(
-  reminders: Array<{ contactName: string; daysUntilDue?: number; status?: string; intervalDays?: number }>,
+  reminders: Array<{
+    contactName: string;
+    daysUntilDue?: number;
+    daysSinceContact?: number;
+    status?: string;
+    intervalDays?: number;
+    topTopic?: string;
+  }>,
   upcomingBirthdays: Array<{ contactName: string; date: string; daysAway: number; label: string }>,
-  referenceDate: Date = new Date()
+  referenceDate: Date = new Date(),
+  options?: { deferredCount?: number; isPulledExtra?: boolean }
 ): string {
   const dateFormatted = referenceDate.toLocaleDateString('en-US', {
     weekday: 'long',
@@ -294,24 +427,38 @@ export function buildMorningBriefingSummaryText(
   });
 
   const lines: string[] = [
-    `🌅 <b>Touchpoint Morning Briefing</b>`,
+    `🌅 <b>Touchpoint Daily Suggestions</b>`,
     `📅 <i>${dateFormatted}</i>`,
     `━━━━━━━━━━━━━━━━━━━━`,
   ];
 
   if (reminders.length > 0) {
-    lines.push(`⚡ <b>${reminders.length} Relationship${reminders.length === 1 ? '' : 's'} Due Today:</b>`);
+    const heading = options?.isPulledExtra
+      ? `🔄 <b>Extra Suggestion:</b>`
+      : `✨ <b>${reminders.length} ${reminders.length === 1 ? 'Person' : 'People'} to Reach Out to Today:</b>`;
+    lines.push(heading);
     for (const r of reminders) {
-      const isOverdue = (r.daysUntilDue ?? 0) < 0;
-      const statusIcon = isOverdue ? '🔴' : '🟡';
-      const cadenceNote = isOverdue
-        ? `-${Math.abs(r.daysUntilDue ?? 0)}d overdue`
-        : 'Due today';
-      const ruleNote = r.intervalDays ? ` (Every ${r.intervalDays}d)` : '';
-      lines.push(`${statusIcon} <b>${escapeHtml(r.contactName)}</b> — ${cadenceNote}${ruleNote}`);
+      const elapsedNote =
+        typeof r.daysSinceContact === 'number' && r.daysSinceContact > 0
+          ? `${r.daysSinceContact}d since last chat`
+          : 'ready today';
+      const ruleNote = r.intervalDays ? ` (every ${r.intervalDays}d)` : '';
+      lines.push(`• <b>${escapeHtml(r.contactName)}</b> - ${elapsedNote}${ruleNote}`);
+      if (r.topTopic) {
+        lines.push(`  <i>Topic: ${escapeHtml(r.topTopic)}</i>`);
+      }
+    }
+    if ((options?.deferredCount ?? 0) > 0) {
+      lines.push(``);
+      lines.push(
+        `<i>${options!.deferredCount} more ready whenever you have time. Tap a name below to open details or log a touchpoint.</i>`
+      );
+    } else {
+      lines.push(``);
+      lines.push(`<i>Tap a name below for WhatsApp links, topics, or 1-tap logging.</i>`);
     }
   } else {
-    lines.push(`🎉 <b>All caught up!</b> No pending cadence outreach required today.`);
+    lines.push(`🎉 <b>All caught up!</b> No outreach suggestions needed today.`);
   }
 
   if (upcomingBirthdays.length > 0) {
@@ -319,13 +466,8 @@ export function buildMorningBriefingSummaryText(
     lines.push(`🎂 <b>Upcoming Celebrations:</b>`);
     for (const b of upcomingBirthdays) {
       const dayLabel = b.daysAway === 0 ? '🎉 <b>Today!</b>' : `in ${b.daysAway}d (${b.date})`;
-      lines.push(`• <b>${escapeHtml(b.contactName)}</b> — ${escapeHtml(b.label)}: ${dayLabel}`);
+      lines.push(`• <b>${escapeHtml(b.contactName)}</b> - ${escapeHtml(b.label)}: ${dayLabel}`);
     }
-  }
-
-  if (reminders.length > 0) {
-    lines.push(``);
-    lines.push(`<i>Action cards with 1-tap WhatsApp and logging below 👇</i>`);
   }
 
   return lines.join('\n');
@@ -755,42 +897,41 @@ export async function startTelegramLongPolling(token: string) {
     );
   });
 
-  // /due command: Instantly returns reminders for contacts due today or overdue
+  // /due command: Returns ONE calm interactive digest message
   bot.command('due', async (ctx) => {
     const fromId = String(ctx.from?.id);
     const resolvedUserId = findUserIdByTelegramChatId(fromId) || 1;
     await runWithUser(resolvedUserId, async () => {
       const digest = buildDailyDigestPayloads();
-      if (digest.reminders.length === 0) {
-        await ctx.reply('🎉 <b>Touchpoint:</b> All caught up! No contacts are currently due today.', {
-          parse_mode: 'HTML',
-        });
-        return;
-      }
-      for (const r of digest.reminders) {
-        await ctx.reply(r.text, { parse_mode: 'HTML', reply_markup: r.keyboard });
-      }
+      await ctx.reply(digest.summaryText, {
+        parse_mode: 'HTML',
+        reply_markup: digest.summaryKeyboard,
+      });
     });
   });
 
-  // /status command: Relationship cadence health & statistics
+  // /status command: Relationship cadence overview
   bot.command('status', async (ctx) => {
     const fromId = String(ctx.from?.id);
     const resolvedUserId = findUserIdByTelegramChatId(fromId) || 1;
     await runWithUser(resolvedUserId, async () => {
+      const db = getDb(resolvedUserId);
+      const cfg = db.select().from(settings).get();
       const allContacts = listContactsWithDetails();
       const evaluations = allContacts.map((c) => c.cadence);
       const health = calculateRelationshipHealthScore(evaluations);
-      const overdueCount = evaluations.filter((c) => c.status === 'overdue').length;
-      const dueTodayCount = evaluations.filter((c) => c.status === 'due_today').length;
+      const readyCount = evaluations.filter((c) => c.status === 'overdue' || c.status === 'due_today').length;
+      const pauseLine = isGloballyPaused(cfg?.globalPausedUntil)
+        ? `• <b>Vacation Pause:</b> Active until ${cfg?.globalPausedUntil}\n`
+        : '';
 
       await ctx.reply(
-        `📊 <b>Touchpoint Cadence Status:</b>\n\n` +
-        `• <b>Network Health:</b> ${health.scorePercent}%\n` +
+        `📊 <b>Touchpoint Overview:</b>\n\n` +
+        pauseLine +
+        `• <b>Daily Suggestion Budget:</b> ${cfg?.maxDailyDue ?? 2} per day\n` +
         `• <b>On Track:</b> ${health.onTrackCount} of ${health.totalTrackedCount}\n` +
-        `• <b>Overdue:</b> ${overdueCount}\n` +
-        `• <b>Due Today:</b> ${dueTodayCount}\n\n` +
-        `Send /due to view interactive reminder cards for contacts needing attention.`,
+        `• <b>Ready to Reconnect:</b> ${readyCount}\n\n` +
+        `Send /due to view today's calm suggestions.`,
         { parse_mode: 'HTML' }
       );
     });
@@ -800,10 +941,10 @@ export async function startTelegramLongPolling(token: string) {
   bot.command('help', async (ctx) => {
     await ctx.reply(
       `🤖 <b>Touchpoint Telegram Bot Commands:</b>\n\n` +
-      `• /due — View contacts currently due or overdue\n` +
-      `• /status — Relationship health score & overview\n` +
-      `• /help — View available bot commands\n\n` +
-      `You can also tap the 1-click inline buttons on any reminder to log calls, messages, or snooze 3d!`,
+      `• /due - View today's calm outreach suggestions\n` +
+      `• /status - Daily budget and network overview\n` +
+      `• /help - View available bot commands\n\n` +
+      `Tap any person in your digest to open their card, WhatsApp link, topics, and 1-tap logging.`,
       { parse_mode: 'HTML' }
     );
   });
@@ -826,13 +967,21 @@ export async function startTelegramLongPolling(token: string) {
         return;
       }
 
-      if (result.action === 'show_methods' || result.action === 'back') {
+      if (result.action === 'open_contact' || result.action === 'show_digest') {
+        if (result.text) {
+          await ctx.editMessageText(result.text, {
+            parse_mode: 'HTML',
+            reply_markup: result.keyboard,
+          });
+        }
+        await ctx.answerCallbackQuery();
+      } else if (result.action === 'show_methods' || result.action === 'back') {
         await ctx.editMessageReplyMarkup({ reply_markup: result.keyboard });
         await ctx.answerCallbackQuery();
       } else if (result.action === 'logged' || result.action === 'snoozed' || result.action === 'skipped') {
         const originalText = ctx.callbackQuery.message?.text || '';
         await ctx.editMessageText(`${originalText}\n\n${result.confirmationText}`, {
-          reply_markup: undefined,
+          reply_markup: result.keyboard,
         });
         await ctx.answerCallbackQuery({ text: result.confirmationText });
       } else {
